@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#
+# git stand-in for ground.bats, put first on PATH. Appends every argument,
+# NUL-terminated, to GIT_SPY_ARGS and the subcommand to GIT_SPY_SUBCOMMANDS,
+# then runs the real git (GIT_SPY_REAL). NUL keeps a path with a newline whole.
+set -uo pipefail
+
+real="${GIT_SPY_REAL:?GIT_SPY_REAL is required}"
+printf '%s\0' "$@" >>"${GIT_SPY_ARGS:?GIT_SPY_ARGS is required}"
+
+sub=""
+parse() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -C | -c) shift 2 ;;
+      -*) shift ;;
+      *) sub="$1"; return ;;
+    esac
+  done
+}
+parse "$@"
+printf '%s\n' "${sub}" >>"${GIT_SPY_SUBCOMMANDS:?GIT_SPY_SUBCOMMANDS is required}"
+
+exec "${real}" "$@"

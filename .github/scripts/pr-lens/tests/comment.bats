@@ -258,3 +258,115 @@ load test_helper
     cp "${FIX}/${f}" "${ASSETS_DIR}/${f}"
   done
 }
+
+# --- the no-diagram note (SPEC-013, NFR-058) ----------------------------------
+
+@test "C27 a graph that failed the grounding checks gets a new pinned note" {
+  note_mode
+  run comment
+  [ "$status" -eq 0 ]
+  assert_note_written "${POST_LINE}"
+  [ "$(count_lines '^::' "${output}")" -eq 0 ]
+}
+
+@test "C28 the note replaces an earlier diagram instead of leaving it up" {
+  note_mode
+  use_comments own
+  run comment
+  [ "$status" -eq 0 ]
+  assert_note_written "${PATCH_LINE}"
+  refute_in_body "stale-link.test"
+  refute_in_body "<details"
+}
+
+@test "C27 the note carries no model string and ignores the diagram inputs" {
+  note_mode
+  export DISPOSITIONS_URL="${VALID_URL}"
+  cp "${FIX}/hostile.drawn.graph.json" "${BATS_TEST_TMPDIR}/assets/drawn.graph.json"
+  export ASSETS_DIR="${BATS_TEST_TMPDIR}/assets" DATA_SHA="not a sha"
+  run comment
+  [ "$status" -eq 0 ]
+  assert_note_written "${POST_LINE}"
+  refute_in_body "${VALID_URL}"
+  refute_in_body "phish.test"
+}
+
+@test "C29 comment.sh refuses a GROUNDED that is not true or false before any gh call" {
+  local v
+  for v in yes TRUE False 1 " true"; do
+    echo "case: [${v}]"
+    rm -f "${GH_CALL_LOG}"
+    GROUNDED="${v}" run comment
+    [ "$status" -eq 1 ]
+    assert_one_error "GROUNDED"
+    [ ! -e "${GH_CALL_LOG}" ]
+  done
+  rm -f "${GH_CALL_LOG}"
+  GROUNDED="" run comment
+  [ "$status" -eq 1 ]
+  assert_one_error "GROUNDED is required"
+  [ ! -e "${GH_CALL_LOG}" ]
+}
+
+@test "C30 the note refuses a RUN_ID that is not digits before any gh call" {
+  local v
+  note_mode
+  for v in 12a -1 " 12" 1e3 $'123\n' $'1\n::error::forged'; do
+    echo "case: [${v}]"
+    rm -f "${GH_CALL_LOG}"
+    RUN_ID="${v}" run comment
+    [ "$status" -eq 1 ]
+    assert_one_error "RUN_ID"
+    [ ! -e "${GH_CALL_LOG}" ]
+  done
+  unset RUN_ID
+  run comment
+  [ "$status" -eq 1 ]
+  assert_one_error "RUN_ID"
+}
+
+@test "C31 a stale head writes no note" {
+  note_mode
+  jq '.head.sha = "ffffffffffffffffffffffffffffffffffffffff"' "${FIX}/pull.json" >"${GH_FIXTURE_DIR}/pull.json"
+  use_comments own
+  run comment
+  [ "$status" -eq 0 ]
+  [ "$(count_lines '^::notice::' "${output}")" -eq 1 ]
+  [ "$(count_lines '^::(error|warning)::' "${output}")" -eq 0 ]
+  [ "$(writes)" -eq 0 ]
+}
+
+@test "C32 HEAD_SHA, REPO and PR_NUMBER are validated in both modes before any gh call" {
+  local mode value
+  local upper
+  upper="$(printf '%s' "${HEAD}" | tr 'a-f' 'A-F')"
+
+  rejects() { # name value
+    echo "case: ${mode} $1=[$2]"
+    rm -f "${GH_CALL_LOG}"
+    (
+      export GROUNDED="${mode}" RUN_ID="${RUN}"
+      export "$1=$2"
+      run comment
+      [ "$status" -eq 1 ]
+      [ "$(count_lines '^::error::' "${output}")" -eq 1 ]
+      printf '%s\n' "${output}" | grep -F '::error::' | grep -qF "$1"
+    )
+    [ "$(writes)" -eq 0 ]
+    [ ! -e "${GH_CALL_LOG}" ]
+  }
+
+  for mode in true false; do
+    for value in abc "${HEAD%?}" "${HEAD}0" "${upper}"; do rejects HEAD_SHA "${value}"; done
+    for value in acme "acme/widgets) x" "../acme/widgets" "acme/widgets/extra" "acme/wid gets"; do rejects REPO "${value}"; done
+    for value in abc "7 8" "7/../8" "-7" "7?x=1"; do rejects PR_NUMBER "${value}"; done
+  done
+}
+
+@test "C33 a foreign comment carrying the marker is not patched by the note" {
+  note_mode
+  use_comments foreign
+  run comment
+  [ "$status" -eq 0 ]
+  assert_note_written "${POST_LINE}"
+}

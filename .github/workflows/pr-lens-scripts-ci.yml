@@ -1,0 +1,59 @@
+# Runs the PR Lens script suites and shellcheck whenever the scripts change, so
+# the tests do not depend on someone remembering `just pr-lens-test`. (RIC-2123)
+name: "pr-lens-scripts-ci"
+
+on:
+  # No base-branch filter: a stacked PR targets its parent branch and must get the same checks as one targeting main.
+  pull_request:
+    paths: &script_paths
+      - ".github/scripts/pr-lens/**"
+      # ground.bats reads the step order and the ignore list from this workflow.
+      - ".github/workflows/pr-lens.yml"
+      - ".github/workflows/pr-lens-scripts-ci.yml"
+  # Two pull requests can each pass and still break the suites once both land.
+  push:
+    branches: [main]
+    paths: *script_paths
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pr-lens-scripts-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BATS_VERSION: 1.14.0
+  SCRIPTS_DIR: .github/scripts/pr-lens
+
+jobs:
+  test:
+    name: bats and shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The suites use plain `run` and `[ ]`, so none of the helper libraries is installed.
+      - name: Set up bats
+        uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
+        with:
+          bats-version: ${{ env.BATS_VERSION }}
+          support-install: false
+          assert-install: false
+          detik-install: false
+          file-install: false
+
+      - name: Shellcheck the scripts, the test doubles and the suites
+        run: |
+          set -euo pipefail
+          find "${SCRIPTS_DIR}" -type f \( -name '*.sh' -o -name '*.bash' -o -name '*.bats' -o -path '*/tests/bin/*' -o -path '*/tests/wrap/*' \) -print0 \
+            | xargs -0 shellcheck -S style
+
+      - name: Run the bats suites
+        run: bats "${SCRIPTS_DIR}/tests"

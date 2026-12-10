@@ -16,6 +16,7 @@ PATCH_LINE="PATCH repos/${REPO_SLUG}/issues/comments/1001"
 CAVEAT_PLAIN="**This diagram is model-generated and unverified.** Mark anything wrong in the reviewer dispositions app; RIC-2148 scores it against those marks."
 PINNED_EMBED_RE="^https://github\\.com/${REPO_SLUG}/blob/${DATA}/pr/${PR}/${HEAD}/[A-Za-z0-9_-]+\\.svg[?]raw=true\$"
 EMBEDS_PER_BLOCK=3
+RUN="123456"
 
 setup() {
   export PATH="${BATS_TEST_DIRNAME}/bin:${PATH}"
@@ -25,7 +26,7 @@ setup() {
   cp "${FIX}/pull.json" "${BATS_TEST_TMPDIR}/gh/pull.json"
   use_comments none
   unset DISPOSITIONS_URL COMMENT_AUTHOR MARKER
-  export REPO="${REPO_SLUG}" PR_NUMBER="${PR}" HEAD_SHA="${HEAD}" DATA_SHA="${DATA}"
+  export REPO="${REPO_SLUG}" PR_NUMBER="${PR}" HEAD_SHA="${HEAD}" DATA_SHA="${DATA}" GROUNDED=true
   export ASSETS_DIR="${BATS_TEST_TMPDIR}/assets" GH_TOKEN="test-gh-token"
   export GH_FIXTURE_DIR="${BATS_TEST_TMPDIR}/gh" GH_RECORD_DIR="${BATS_TEST_TMPDIR}/record"
   export GH_CALL_LOG="${BATS_TEST_TMPDIR}/gh.log"
@@ -128,4 +129,33 @@ assert_one_error() { # text the error must contain
   [ "$(count_lines '^::error::' "${output}")" -eq 1 ]
   printf '%s\n' "${output}" | grep -F '::error::' | grep -qF -- "$1"
   [ "$(writes)" -eq 0 ]
+}
+
+# The no-diagram note, byte for byte: marker, heading, empty line, one paragraph
+# and no trailing newline, built from the validated inputs only.
+expected_note() {
+  printf '%s\n### PR Lens\n\n**No diagram for this head.** The model'"'"'s graph for %s did not pass the grounding checks against this pull request'"'"'s diff, so PR Lens shows no picture rather than one the diff does not back. The failed checks are listed in the [draw job log](https://github.com/%s/actions/runs/%s).' \
+    "<!-- pr-lens -->" "${HEAD:0:8}" "${REPO_SLUG}" "${RUN}"
+}
+
+# Exactly one write of the given kind whose body is the pinned note.
+assert_note_written() { # request line
+  [ "$(writes)" -eq 1 ]
+  [ "$(request_line)" = "$1" ]
+  tail -n +2 "${GH_RECORD_DIR}/1.json" | jq -j .body >"${BODY}"
+  expected_note >"${BODY}.expected"
+  if ! cmp -s "${BODY}" "${BODY}.expected"; then
+    echo "the note differs from the pinned text"
+    diff "${BODY}.expected" "${BODY}" || true
+    return 1
+  fi
+  refute_in_body "!["
+  refute_in_body "<img"
+  [ "$(occurrences "](")" -eq 1 ]
+}
+
+# Note mode reads no diagram input, so none is provided.
+note_mode() {
+  export GROUNDED=false RUN_ID="${RUN}"
+  unset DATA_SHA ASSETS_DIR
 }
