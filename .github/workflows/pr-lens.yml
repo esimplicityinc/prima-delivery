@@ -2,7 +2,7 @@ name: PR Lens
 
 # Draws each pull request's change as an animated architecture and data-flow
 # diagram and keeps it in one sticky comment, so a reviewer sees the shape of
-# the change before reading the diff. (RIC-2103)
+# the change before reading the diff. (RIC-2123)
 #
 # The CLI is run directly rather than through coldteadotai/pr-lens's composite
 # action for two reasons. The action's comment embeds raw.githubusercontent.com
@@ -115,7 +115,7 @@ jobs:
           f="${WORK}/cli/node_modules/@coldtea/pr-lens-cli/dist/providers/openai.js"
           n=$(grep -c '^        temperature: 0,$' "${f}" || true)
           if [ "${n}" -ne 1 ]; then
-            echo "::error::Expected exactly one temperature pin in ${f}, found ${n}. The CLI changed; revisit this patch (RIC-2103)."
+            echo "::error::Expected exactly one temperature pin in ${f}, found ${n}. The CLI changed; revisit this patch (RIC-2123)."
             exit 1
           fi
           sed -i '/^        temperature: 0,$/d' "${f}"
