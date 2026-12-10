@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# sleep stand-in for the PR Lens fixtures. Appends the requested seconds to
+# SLEEP_LOG (when set) and returns at once, so the retry schedule is asserted
+# without waiting for it.
+set -euo pipefail
+
+if [ -n "${SLEEP_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"${SLEEP_LOG}"
+fi

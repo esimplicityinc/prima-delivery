@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# git stand-in for publish.bats, put first on PATH only for publish.sh.
+# Logs every call to GIT_WRAP_LOG, then runs the real git (GIT_WRAP_REAL).
+# GIT_WRAP_MODE=race: just before the first push, another writer lands a commit
+#   (other/README) on the data branch, so that push loses the race.
+# GIT_WRAP_MODE=leaky: a failed fetch or push prints git's HTTPS failure line,
+#   which quotes the remote URL with its token, so only suppressed remote
+#   stderr keeps the token out of the log.
+# GIT_WRAP_FAIL=<subcommand>: that subcommand never reaches the real git; it
+#   exits 128 with the same token-quoting HTTPS failure line, like a bad token.
+#   GIT_WRAP_FAIL_STATUS picks another exit; GIT_WRAP_FAIL_SILENT=1 prints nothing.
+set -uo pipefail
+
+real="${GIT_WRAP_REAL:?GIT_WRAP_REAL is required}"
+printf '%s\n' "$*" >>"${GIT_WRAP_LOG:?GIT_WRAP_LOG is required}"
+
+sub=""
+dir="."
+parse() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -C) dir="$2"; shift 2 ;;
+      -c) shift 2 ;;
+      -*) shift ;;
+      *) sub="$1"; return ;;
+    esac
+  done
+}
+parse "$@"
+
+land_foreign_commit() {
+  local clone="${GIT_WRAP_STATE}.clone"
+  if ! "${real}" clone --quiet --branch "${GIT_WRAP_BRANCH}" "file://${GIT_WRAP_BARE}" "${clone}" 2>/dev/null; then
+    "${real}" init --quiet "${clone}"
+  fi
+  mkdir -p "${clone}/other"
+  printf 'written by another run\n' >"${clone}/other/README"
+  "${real}" -C "${clone}" add other/README
+  "${real}" -C "${clone}" commit --quiet -m "another writer"
+  "${real}" -C "${clone}" push --quiet "file://${GIT_WRAP_BARE}" "HEAD:refs/heads/${GIT_WRAP_BRANCH}"
+}
+
+leak_url_line() {
+  local url
+  url="$("${real}" -C "${dir}" config --get remote.origin.url 2>/dev/null || true)"
+  printf "fatal: unable to access '%s': The requested URL returned error: 403\n" "${url:-$*}" >&2
+}
+
+if [ -n "${GIT_WRAP_FAIL:-}" ] && [ "${sub}" = "${GIT_WRAP_FAIL}" ]; then
+  [ -n "${GIT_WRAP_FAIL_SILENT:-}" ] || leak_url_line "$@"
+  exit "${GIT_WRAP_FAIL_STATUS:-128}"
+fi
+
+if [ "${GIT_WRAP_MODE:-log}" = race ] && [ "${sub}" = push ] && [ ! -e "${GIT_WRAP_STATE}" ]; then
+  : >"${GIT_WRAP_STATE}"
+  land_foreign_commit
+fi
+
+"${real}" "$@"
+rc=$?
+
+if [ "${rc}" -ne 0 ] && [ "${GIT_WRAP_MODE:-log}" = leaky ]; then
+  case "${sub}" in
+    fetch | push | clone | ls-remote) leak_url_line "$@" ;;
+  esac
+fi
+exit "${rc}"

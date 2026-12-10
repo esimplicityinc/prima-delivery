@@ -15,14 +15,17 @@ name: PR Lens
 # without it gets a skipped job and a warning annotation, not a red check: the
 # secret is the opt-in, and a review aid must not fail every pull request in a
 # repository that has not opted in yet.
+#
+# Third-party code (the CLI and its dependencies) runs only in `draw`, which
+# holds a read-only token and hands its output over as an artifact. `publish`
+# holds the write token and runs nothing but this repository's own scripts,
+# which copy and escape that output and never execute it. (RIC-2123)
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-permissions:
-  contents: write # the rendered SVGs are committed to an orphan data branch
-  pull-requests: write # the sticky comment
+permissions: {}
 
 concurrency:
   group: pr-lens-${{ github.event.pull_request.number }}
@@ -31,8 +34,9 @@ concurrency:
 env:
   PR_LENS_CLI_VERSION: 0.2.0
   # sha512 of the 0.2.0 tarball, from `npm pack @coldtea/pr-lens-cli@0.2.0 --json`.
-  # A version pin trusts the registry to serve the same bytes every time; the
-  # hash does not. Bump both together.
+  # npm ci already checks every package against the lockfile; this pins the
+  # CLI's own entry in the lockfile, so a lockfile edit alone cannot swap the
+  # CLI. Bump it, the version and .github/pr-lens-cli together.
   PR_LENS_CLI_INTEGRITY: sha512-LXAPHAEIdNvDfOVNAWavooGaSTbesDOKI/KuT+xwIc1L1SqRhQH4ZY+w0fStlZfTMus5eQaZI+pyO4+2BdV8Dw==
   # Bedrock's OpenAI-compatible endpoint, authenticated with the
   # AWS_BEARER_TOKEN_BEDROCK repository secret (the Bedrock API key
@@ -58,11 +62,12 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions: {}
     outputs:
       has_key: ${{ steps.key.outputs.has_key }}
     steps:
       # A job-level `if` cannot read secrets, so the check runs as a step and
-      # the lens job keys off its output.
+      # the draw job keys off its output.
       - name: Check for the Bedrock key
         id: key
         env:
@@ -76,43 +81,43 @@ jobs:
             echo "has_key=true" >> "${GITHUB_OUTPUT}"
           fi
 
-  lens:
+  draw:
     needs: preflight
     if: needs.preflight.outputs.has_key == 'true'
     runs-on: ubuntu-latest
     # One model call plus a render; an unbounded LLM step must not idle a runner.
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
 
-      # The assertion fails loudly when the CLI changes, so a release that fixes
-      # the pin upstream shows up here as "remove this step", not as a silent
-      # no-op patch.
+      # The lockfile gives every transitive package an integrity hash and no
+      # package runs an install script. The assertion fails loudly when the CLI
+      # changes, so a release that fixes the pin upstream shows up here as
+      # "remove this step", not as a silent no-op patch.
       - name: Install the PR Lens CLI and drop its temperature pin
         run: |
           set -euo pipefail
-          WORK="${RUNNER_TEMP}/pr-lens"
-          mkdir -p "${WORK}/cli"
-          # Download the tarball first and hash what actually arrived; asking the
-          # registry for its own integrity value would trust the party being checked.
-          pack="$(npm pack "@coldtea/pr-lens-cli@${PR_LENS_CLI_VERSION}" \
-            --pack-destination "${WORK}" --json --loglevel=silent)"
-          actual="$(jq -r '.[0].integrity' <<<"${pack}")"
-          tarball="${WORK}/$(jq -r '.[0].filename' <<<"${pack}")"
-          if [ "${actual}" != "${PR_LENS_CLI_INTEGRITY}" ]; then
-            echo "::error::PR Lens CLI integrity mismatch. Expected ${PR_LENS_CLI_INTEGRITY}, got ${actual}. Refusing to install (RIC-2123)."
+          pin=.github/pr-lens-cli
+          entry="$(jq -c '.packages["node_modules/@coldtea/pr-lens-cli"] // {}' "${pin}/package-lock.json")"
+          version="$(jq -r '.version // ""' <<<"${entry}")"
+          integrity="$(jq -r '.integrity // ""' <<<"${entry}")"
+          if [ "${version}" != "${PR_LENS_CLI_VERSION}" ] || [ "${integrity}" != "${PR_LENS_CLI_INTEGRITY}" ]; then
+            echo "::error::${pin}/package-lock.json pins @coldtea/pr-lens-cli ${version} (${integrity}), not ${PR_LENS_CLI_VERSION} (${PR_LENS_CLI_INTEGRITY}). Refusing to install (RIC-2123)."
             exit 1
           fi
-          npm install --silent --no-save --no-package-lock --prefix "${WORK}/cli" "${tarball}"
-          f="${WORK}/cli/node_modules/@coldtea/pr-lens-cli/dist/providers/openai.js"
+          npm ci --ignore-scripts --no-audit --no-fund --prefix "${pin}"
+          f="${pin}/node_modules/@coldtea/pr-lens-cli/dist/providers/openai.js"
           n=$(grep -c '^        temperature: 0,$' "${f}" || true)
           if [ "${n}" -ne 1 ]; then
             echo "::error::Expected exactly one temperature pin in ${f}, found ${n}. The CLI changed; revisit this patch (RIC-2123)."
@@ -129,7 +134,8 @@ jobs:
         run: |
           set -euo pipefail
           WORK="${RUNNER_TEMP}/pr-lens"
-          node "${WORK}/cli/node_modules/@coldtea/pr-lens-cli/dist/bin.js" analyze \
+          mkdir -p "${WORK}"
+          node .github/pr-lens-cli/node_modules/@coldtea/pr-lens-cli/dist/bin.js analyze \
             --base "${BASE_SHA}" \
             --head "${HEAD_SHA}" \
             --pr "${PR_NUMBER}" \
@@ -143,9 +149,42 @@ jobs:
         run: |
           set -euo pipefail
           WORK="${RUNNER_TEMP}/pr-lens"
-          cli="${WORK}/cli/node_modules/@coldtea/pr-lens-cli/dist/bin.js"
+          cli=.github/pr-lens-cli/node_modules/@coldtea/pr-lens-cli/dist/bin.js
           node "${cli}" validate "${WORK}/graph.json"
           node "${cli}" render "${WORK}/graph.json" --out "${WORK}/assets"
+
+      # Both paths share ${RUNNER_TEMP}/pr-lens as their root, so the artifact
+      # holds graph.json and assets/ and downloads back into the same layout.
+      - name: Hand the documents and diagrams to publish
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr-lens
+          path: |
+            ${{ runner.temp }}/pr-lens/graph.json
+            ${{ runner.temp }}/pr-lens/assets
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: draw
+    runs-on: ubuntu-latest
+    # Five bounded push attempts plus two API calls.
+    timeout-minutes: 5
+    permissions:
+      contents: write # the SVGs and graph documents are committed to an orphan data branch
+      pull-requests: write # the sticky comment
+    steps:
+      - name: Checkout the publishing scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/pr-lens
+
+      - name: Fetch the documents and diagrams
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: pr-lens
+          path: ${{ runner.temp }}/pr-lens
 
       - name: Publish the SVGs to the data branch
         id: publish

@@ -1,0 +1,7 @@
+{
+  "name": "pr-lens-cli-pin",
+  "private": true,
+  "dependencies": {
+    "@coldtea/pr-lens-cli": "0.2.0"
+  }
+}

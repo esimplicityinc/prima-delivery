@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "summary": "Adds a retry loop to the publisher and a caveat line to the sticky comment.",
+  "nodes": [
+    { "id": "workflow", "label": "PR Lens workflow" },
+    { "id": "publisher", "label": "publish.sh" },
+    { "id": "data-branch", "label": "Data branch" }
+  ],
+  "edges": [
+    { "from": "workflow", "to": "publisher" },
+    { "from": "publisher", "to": "data-branch" }
+  ],
+  "views": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "nodes": ["workflow", "publisher", "data-branch"],
+      "children": [{ "id": "data-flow", "title": "Data flow", "nodes": ["publisher", "data-branch"] }]
+    }
+  ]
+}
