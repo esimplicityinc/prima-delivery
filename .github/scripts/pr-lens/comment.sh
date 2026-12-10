@@ -6,8 +6,17 @@
 # raw.githubusercontent.com links 404 without a token in the URL.
 #
 # Env: REPO (owner/name), PR_NUMBER, HEAD_SHA, DATA_SHA, ASSETS_DIR, GH_TOKEN.
-# Optional: COMMENT_AUTHOR (default github-actions[bot]), MARKER.
+# Optional: COMMENT_AUTHOR (default github-actions[bot]), MARKER, DISPOSITIONS_URL
+# (the reviewer dispositions app; the caveat links to it when it is a plain https URL).
 set -euo pipefail
+
+# 40 hex for SHA-1 object format, 64 for SHA-256.
+SHA_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'
+# A positive allowlist: no whitespace, quotes, brackets, parentheses, backtick,
+# '@' userinfo or non-ASCII can close the Markdown link or smuggle in markup.
+# The slashes are counted rather than spelled so the scripts' only URL literals
+# stay github.com and prlens.dev (NFR-046).
+DISPOSITIONS_URL_RE='^https:/{2}[A-Za-z0-9._~:/?#%+=&,;!*$-]+$'
 
 for v in REPO PR_NUMBER HEAD_SHA DATA_SHA ASSETS_DIR GH_TOKEN; do
   if [ -z "${!v:-}" ]; then
@@ -17,6 +26,25 @@ for v in REPO PR_NUMBER HEAD_SHA DATA_SHA ASSETS_DIR GH_TOKEN; do
 done
 COMMENT_AUTHOR="${COMMENT_AUTHOR:-github-actions[bot]}"
 MARKER="${MARKER:-<!-- pr-lens -->}"
+
+if [[ ! "${DATA_SHA}" =~ ${SHA_RE} ]]; then
+  echo "::error::DATA_SHA must be a full lowercase commit SHA."
+  exit 1
+fi
+
+# Byte ranges, not the runner's collation, decide what A-Z means.
+allowed_url() {
+  local LC_ALL=C
+  [[ "$1" =~ ${DISPOSITIONS_URL_RE} ]]
+}
+
+# A bad value costs the link, never the comment. The value is not echoed: a
+# newline in it would open a workflow command of its own.
+dispositions_url="${DISPOSITIONS_URL:-}"
+if [ -n "${dispositions_url}" ] && ! allowed_url "${dispositions_url}"; then
+  echo "::warning::DISPOSITIONS_URL is not a plain https URL; the caveat is posted without a link."
+  dispositions_url=""
+fi
 
 manifest="${ASSETS_DIR}/manifest.json"
 graph="${ASSETS_DIR}/drawn.graph.json"
@@ -43,29 +71,40 @@ base="https://github.com/${REPO}/blob/${DATA_SHA}/pr/${PR_NUMBER}/${HEAD_SHA}"
 
 # Root views open, their children collapsed one level down. Titles come from the
 # document the diagrams were drawn from, so captions match the pictures.
+# Model text is escaped, kept to one line and wrapped in an HTML element, so it
+# can neither forge the caveat nor open a Markdown link, image or paragraph.
+# Brackets are escaped too, so no model string ever carries '](' or '!['.
 body="$(jq -r \
   --arg base "${base}" \
   --arg marker "${MARKER}" \
   --arg head "${HEAD_SHA:0:8}" \
+  --arg url "${dispositions_url}" \
   --slurpfile m "${manifest}" '
-  def asset($v; $t): [ $m[0].assets[] | select(.view == $v and .theme == $t) | .path ] | first // "";
+  def safe: tostring | gsub("[\r\n]+"; " ") | gsub("(?<c>[@#])"; "\(.c)\u2060") | @html | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;");
+  def caveat($u):
+    "**This diagram is model-generated and unverified.** Mark anything wrong in the "
+    + (if $u == "" then "reviewer dispositions app" else "[reviewer dispositions app](" + $u + ")" end)
+    + "; RIC-2148 scores it against those marks.";
+  def asset($v; $t): [ $m[0].assets[] | select(.view == $v and .theme == $t) | .path | select(type == "string" and test("^[A-Za-z0-9_-]+\\.svg$")) ] | first // "";
   def block($v; $open):
     asset($v.id; "dark") as $d
     | asset($v.id; "light") as $l
     | if $d == "" then empty else
-        "<details" + (if $open then " open" else "" end) + "><summary><b>" + ($v.title | @html) + "</b></summary>\n\n"
-        + (if ($v.summary // "") == "" then "" else ($v.summary | @html) + "\n\n" end)
+        "<details" + (if $open then " open" else "" end) + "><summary><b>" + ($v.title | safe) + "</b></summary>\n\n"
+        + (if ($v.summary // "") == "" then "" else "<p>" + ($v.summary | safe) + "</p>\n\n" end)
         + "<a href=\"" + $base + "/" + $d + "?raw=true\"><picture>"
         + "<source media=\"(prefers-color-scheme: dark)\" srcset=\"" + $base + "/" + $d + "?raw=true\">"
-        + "<img alt=\"" + ($v.title | @html) + "\" src=\"" + $base + "/" + (if $l == "" then $d else $l end) + "?raw=true\">"
+        + "<img alt=\"" + ($v.title | safe) + "\" src=\"" + $base + "/" + (if $l == "" then $d else $l end) + "?raw=true\">"
         + "</picture></a>\n\n</details>\n"
       end;
   [ $marker,
     "### PR Lens",
     "",
+    caveat($url),
+    "",
     "Architecture and data flow of this change at " + $head + ". Unchanged neighbours are drawn for blast radius. Click a diagram to open it full size.",
     "",
-    (if (.summary // "") == "" then empty else "**What changed.** " + .summary end),
+    (if (.summary // "") == "" then empty else "<p><b>What changed.</b> " + (.summary | safe) + "</p>" end),
     "" ]
   + [ .views[] | block(.; true), ((.children // [])[] | block(.; false)) ]
   + [ "<sub>Rendered by <a href=\"https://prlens.dev/\">PR Lens</a> from the diff. Wrong node or lane? Correct .github/pr-lens.yml, not the picture.</sub>" ]

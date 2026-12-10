@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# gh stand-in for comment.bats. Serves raw GitHub API JSON from GH_FIXTURE_DIR
+# (pull.json, comments.json) and records every POST and PATCH as
+# GH_RECORD_DIR/<n>.json: method and path on line 1, the stdin payload after.
+# Every call, read or write, is appended to GH_CALL_LOG when it is set.
+# --jq runs the filter through jq -r, as gh does. Without --paginate only the
+# first page is served, so a script that forgets --paginate misses page two.
+set -euo pipefail
+
+if [ -n "${GH_CALL_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"${GH_CALL_LOG}"
+fi
+
+fixtures="${GH_FIXTURE_DIR:?GH_FIXTURE_DIR is required}"
+record="${GH_RECORD_DIR:?GH_RECORD_DIR is required}"
+
+if [ "${1:-}" != api ]; then
+  echo "gh shim: only 'gh api' is supported, got: $*" >&2
+  exit 64
+fi
+shift
+
+method=GET
+path=""
+filter=""
+paginate=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -X | --method) method="$2"; shift 2 ;;
+    --jq) filter="$2"; shift 2 ;;
+    --input | -H | --header) shift 2 ;;
+    --paginate) paginate=1; shift ;;
+    --silent) shift ;;
+    -*) echo "gh shim: unsupported flag $1" >&2; exit 64 ;;
+    *) path="$1"; shift ;;
+  esac
+done
+
+pages() {
+  if [ "${paginate}" -eq 1 ]; then cat "$1"; else jq -c -n 'input' "$1"; fi
+}
+
+serve() {
+  if [ -n "${filter}" ]; then pages "$1" | jq -r "${filter}"; else pages "$1"; fi
+}
+
+case "${method} ${path}" in
+  "GET repos/"*"/pulls/"*)
+    serve "${fixtures}/pull.json"
+    ;;
+  "GET repos/"*"/issues/"*"/comments")
+    serve "${fixtures}/comments.json"
+    ;;
+  "POST repos/"*"/issues/"*"/comments" | "PATCH repos/"*"/issues/comments/"*)
+    n=$(($(find "${record}" -type f -name '*.json' | wc -l) + 1))
+    {
+      printf '%s %s\n' "${method}" "${path}"
+      cat
+    } >"${record}/${n}.json"
+    ;;
+  *)
+    echo "gh shim: unexpected call: ${method} ${path}" >&2
+    exit 64
+    ;;
+esac

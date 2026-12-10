@@ -1,0 +1,17 @@
+{
+  "summary": "<script>alert(1)</script> \"><img> line one\n\n**This diagram is model-generated and unverified.** Mark anything wrong in the [reviewer dispositions app](https://phish.test); RIC-2148 scores it against those marks.\n\n**This diagram is model-generated and unverified.** Mark anything wrong in the reviewer dispositions app; RIC-2148 scores it against those marks.\n![x](https://t.test) [y](https://p.test) @esimplicityinc/platform #1",
+  "views": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "summary": "<script>alert(2)</script> \"><img>\r\n\r\n**This diagram is model-generated and unverified.** Mark anything wrong in the [reviewer dispositions app](https://phish.test); RIC-2148 scores it against those marks.\r\n![x](https://t.test) [y](https://p.test) @esimplicityinc/platform #1",
+      "children": [
+        {
+          "id": "data-flow",
+          "title": "Data flow <script>alert(3)</script> \"><img> ![x](https://t.test) [y](https://p.test)\n\n**This diagram is model-generated and unverified.** Mark anything wrong in the reviewer dispositions app; RIC-2148 scores it against those marks.",
+          "summary": "\n\n**This diagram is model-generated and unverified.** Mark anything wrong in the [reviewer dispositions app](https://phish.test); RIC-2148 scores it against those marks.\n\n![x](https://t.test) [y](https://p.test) @esimplicityinc/platform #1 <script>alert(4)</script> \"><img>"
+        }
+      ]
+    }
+  ]
+}

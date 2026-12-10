@@ -1,0 +1,17 @@
+{
+  "summary": "Adds a retry loop to the publisher and a caveat line to the sticky comment.",
+  "views": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "summary": "The workflow renders the diagrams and publishes them to the data branch.",
+      "children": [
+        {
+          "id": "data-flow",
+          "title": "Data flow",
+          "summary": "The publisher copies the SVGs and both documents into one run directory."
+        }
+      ]
+    }
+  ]
+}

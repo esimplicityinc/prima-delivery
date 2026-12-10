@@ -155,6 +155,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DATA_BRANCH: ${{ env.PR_LENS_DATA_BRANCH }}
           ASSETS_DIR: ${{ runner.temp }}/pr-lens/assets
+          GRAPH_FILE: ${{ runner.temp }}/pr-lens/graph.json
           GITHUB_TOKEN: ${{ github.token }}
         run: bash .github/scripts/pr-lens/publish.sh
 
@@ -166,4 +167,5 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DATA_SHA: ${{ steps.publish.outputs.data_sha }}
           ASSETS_DIR: ${{ runner.temp }}/pr-lens/assets
+          DISPOSITIONS_URL: ${{ vars.PR_LENS_DISPOSITIONS_URL }}
         run: bash .github/scripts/pr-lens/comment.sh

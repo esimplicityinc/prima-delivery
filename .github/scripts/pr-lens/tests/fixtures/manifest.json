@@ -1,0 +1,8 @@
+{
+  "assets": [
+    { "view": "overview", "theme": "dark", "path": "overview-dark-1a2b3c4d.svg" },
+    { "view": "overview", "theme": "light", "path": "overview-light-5e6f7a8b.svg" },
+    { "view": "data-flow", "theme": "dark", "path": "data-flow-dark-9c0d1e2f.svg" },
+    { "view": "data-flow", "theme": "light", "path": "data-flow-light-3a4b5c6d.svg" }
+  ]
+}
